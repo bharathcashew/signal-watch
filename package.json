@@ -1,0 +1,21 @@
+{
+  "name": "signal-watch",
+  "version": "2.0.0",
+  "description": "Watchlist alert agent: 52-week high/low, stochastic 80/20 and moving-average cross signals with push notifications",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "keys": "node scripts/setup.js --print",
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "web-push": "^3.6.7"
+  }
+}

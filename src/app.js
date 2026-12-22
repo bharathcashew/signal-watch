@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { evaluate, filterCooldown } from "./signals.js";
 import { LOCK_BUSY } from "./storage/index.js";
-import { normalizeSymbol } from "./config.js";
+import { applyRules, defaultRules, mergeRules, normalizeSymbol, RULE_LIMITS } from "./config.js";
 import { buildPayload } from "./notify.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +50,8 @@ export function createApp({
   let subscriptions = [];
   let state = { symbols: {}, cooldowns: {} };
   let alerts = [];
+  const defaults = defaultRules(config);
+  let rules = defaults; // edited in the dashboard, saved in storage
 
   let polling = false;
   let lastPollAt = null;
@@ -57,6 +59,13 @@ export function createApp({
   let server = null;
 
   async function reload() {
+    try {
+      rules = mergeRules(defaults, (await storage.loadValue("rules")) ?? {});
+    } catch (err) {
+      log.warn(`[rules] saved settings are not valid, using the defaults: ${err.message}`);
+      rules = defaults;
+    }
+    lastPollAt = await storage.loadValue("lastPollAt");
     const stored = await storage.loadWatchlist();
     if (stored === null) {
       // First run: the WATCHLIST setting only seeds the list. After that the saved list wins.
@@ -81,7 +90,7 @@ export function createApp({
   async function checkSymbol(symbol) {
     const data = await fetchDaily(symbol);
     const prev = state.symbols[symbol]?.signals ?? {};
-    const result = evaluate(data, prev, config);
+    const result = evaluate(data, prev, applyRules(config, rules));
     state.symbols[symbol] = {
       name: data.name,
       signals: result.state,
@@ -107,11 +116,11 @@ export function createApp({
 
   async function dispatch(symbol, result) {
     const { fresh, suppressed } = filterCooldown(
-      result.events,
+      result.events.filter((e) => rules.enabled[e.id]),
       symbol,
       state.cooldowns,
       now(),
-      config.cooldownHours * 3600 * 1000,
+      rules.cooldownHours * 3600 * 1000,
     );
     if (suppressed.length) {
       log.info(`[${symbol}] cooldown, not re-sent: ${suppressed.map((e) => e.id).join(", ")}`);
@@ -165,10 +174,12 @@ export function createApp({
       }
       await sleep(FETCH_GAP_MS);
     }
-    const cutoff = now() - 7 * 24 * 3600 * 1000;
+    // Keep cooldowns for as long as the longest one that can be set.
+    const cutoff = now() - RULE_LIMITS.cooldownHours.max * 3600 * 1000;
     for (const [k, t] of Object.entries(state.cooldowns)) if (t < cutoff) delete state.cooldowns[k];
     await storage.pruneCooldowns(cutoff);
     lastPollAt = new Date(now()).toISOString();
+    await storage.saveValue("lastPollAt", lastPollAt);
     log.info(`[poll] checked ${summary.checked}, alerts ${summary.alerts}, errors ${summary.errors}`);
     return summary;
   }
@@ -262,15 +273,9 @@ export function createApp({
   function configPayload() {
     return {
       vapidPublicKey: notifier.webPushEnabled ? config.vapid.publicKey : null,
-      rules: {
-        highLowDays: config.highLowDays,
-        stochUpper: config.stoch.upper,
-        stochLower: config.stoch.lower,
-        maFast: config.ma.fast,
-        maSlow: config.ma.slow,
-        maType: config.ma.type,
-        signalBars: config.signalBars,
-      },
+      rules,
+      defaults,
+      limits: RULE_LIMITS,
     };
   }
 
@@ -281,6 +286,25 @@ export function createApp({
 
     if (method === "GET" && pathname === "/api/config") return send(res, 200, configPayload());
     if (method === "GET" && pathname === "/api/status") return send(res, 200, statusPayload());
+
+    if (method === "PUT" && pathname === "/api/rules") {
+      const body = await readJson(req);
+      let next;
+      try {
+        next = mergeRules(rules, body);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      await storage.saveValue("rules", next);
+      rules = next;
+      return send(res, 200, configPayload());
+    }
+
+    if (method === "DELETE" && pathname === "/api/rules") {
+      await storage.saveValue("rules", {});
+      rules = defaults;
+      return send(res, 200, configPayload());
+    }
 
     if (method === "POST" && pathname === "/api/watchlist") {
       const body = await readJson(req);
@@ -352,8 +376,8 @@ export function createApp({
 
     if (method === "POST" && pathname === "/api/check-now") {
       await readJson(req);
-      pollOnce().catch((err) => log.error(`[poll] ${err.message}`));
-      return send(res, 202, { ok: true });
+      // Wait for it: a serverless host may freeze the process once the response is sent.
+      return send(res, 200, { ok: true, ...(await pollOnce()) });
     }
 
     throw new HttpError(404, "Not found");
@@ -432,5 +456,5 @@ export function createApp({
     await storage.close();
   }
 
-  return { start, stop, pollOnce };
+  return { start, stop, pollOnce, reload, handler };
 }

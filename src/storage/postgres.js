@@ -59,7 +59,8 @@ export class PostgresStorage {
       max: 5,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
-      statement_timeout: 20000,
+      // Enforced by the client. A server-side statement_timeout is rejected by connection poolers.
+      query_timeout: 20000,
     };
     // Only override SSL when asked. Otherwise the connection string decides (sslmode=...).
     if (ssl === "true") options.ssl = true;
@@ -130,21 +131,23 @@ export class PostgresStorage {
   /**
    * Run `fn` only if no other instance is polling. During a rolling deploy the
    * old and new instance briefly overlap, and this stops both from alerting.
-   * The lock lives on one connection, so it is released automatically if that
-   * connection (or the instance) dies.
+   * The lock belongs to an open transaction, so it is released automatically if
+   * the connection (or the instance) dies, and it also works through a
+   * transaction-mode pooler such as Neon's, where session locks do not.
    */
   async withPollLock(fn) {
     const client = await this.pool.connect();
+    let broken = false;
+    const onError = () => (broken = true); // the connection dropped while we were polling
+    client.on("error", onError);
     try {
-      const { rows } = await client.query("select pg_try_advisory_lock(hashtext($1)) as ok", [POLL_LOCK_NAME]);
-      if (!rows[0].ok) return LOCK_BUSY;
-      try {
-        return await fn();
-      } finally {
-        await client.query("select pg_advisory_unlock(hashtext($1))", [POLL_LOCK_NAME]).catch(() => {});
-      }
+      await client.query("begin");
+      const { rows } = await client.query("select pg_try_advisory_xact_lock(hashtext($1)) as ok", [POLL_LOCK_NAME]);
+      return rows[0].ok ? await fn() : LOCK_BUSY;
     } finally {
-      client.release();
+      await client.query("rollback").catch(() => (broken = true)); // nothing to save, this only frees the lock
+      client.off("error", onError);
+      client.release(broken);
     }
   }
 
@@ -219,6 +222,25 @@ export class PostgresStorage {
 
   async pruneCooldowns(cutoffMs) {
     await this.pool.query("delete from cooldowns where sent_at < $1", [Math.round(cutoffMs)]);
+  }
+
+  async loadValue(key) {
+    const { rows } = await this.pool.query("select value from meta where key = $1", [`app:${key}`]);
+    return rows.length ? JSON.parse(rows[0].value) : null;
+  }
+
+  async saveValue(key, value) {
+    await this.pool.query(
+      "insert into meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
+      [`app:${key}`, JSON.stringify(value)],
+    );
+  }
+
+  async saveValueOnce(key, value) {
+    await this.pool.query("insert into meta (key, value) values ($1, $2) on conflict (key) do nothing", [
+      `app:${key}`,
+      JSON.stringify(value),
+    ]);
   }
 
   async addAlert(alert) {

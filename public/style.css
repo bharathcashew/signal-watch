@@ -36,7 +36,7 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 .spread { justify-content: space-between; margin-bottom: 14px; }
 .spread h2 { margin: 0; }
 
-button, input {
+button, input, select {
   font: inherit;
   color: var(--text);
   background: #0e131d;
@@ -45,7 +45,7 @@ button, input {
   padding: 9px 14px;
 }
 input { min-width: 0; }
-input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button { cursor: pointer; }
 button:hover { border-color: #33405a; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #1a1205; font-weight: 600; }
@@ -91,7 +91,13 @@ td.err-msg { color: var(--down); font-size: 12px; }
 
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .rule { background: #0e131d; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
-.rule b { display: block; font-size: 12px; color: var(--accent); margin-bottom: 2px; font-weight: 600; }
+fieldset.rule { margin: 0; min-width: 0; }
+.rule legend { font-size: 12px; color: var(--accent); font-weight: 600; padding: 0 4px; }
+.switch { display: flex; align-items: center; gap: 8px; margin: 8px 0; cursor: pointer; }
+.switch input { width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
+.field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; color: var(--muted); }
+.field input, .field select { width: 100%; padding: 7px 10px; font-size: 14px; }
+[hidden] { display: none; }
 
 footer { color: var(--faint); font-size: 12px; text-align: center; margin-top: 24px; }
 .login { max-width: 420px; margin: 12vh auto 0; }

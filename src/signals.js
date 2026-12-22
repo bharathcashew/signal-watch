@@ -20,26 +20,49 @@ function minBarsNeeded(cfg) {
   return Math.max(cfg.ma.slow + 2, cfg.stoch.period + cfg.stoch.smooth + cfg.stoch.dSmooth, 30);
 }
 
+// "52-week" only when the window really is 252 trading days.
+export const rangeName = (days) => (days === 252 ? "52-week" : `${days}-day`);
+
+// Which rules each piece of state was worked out with. When they change, the old
+// state is not comparable, so it is re-recorded instead of firing a false alert.
+function rulesUsed(cfg) {
+  return {
+    range: String(cfg.highLowDays),
+    stoch: [cfg.stoch.period, cfg.stoch.smooth, cfg.stoch.upper, cfg.stoch.lower, cfg.signalBars].join("/"),
+    ma: [cfg.ma.fast, cfg.ma.slow, cfg.ma.type, cfg.signalBars].join("/"),
+  };
+}
+
 /**
  * Work out the current state of each signal and which ones just changed.
  *
  * A signal fires on a transition, never on a level, so a stock that stays
  * above its 80 stochastic line alerts once, not on every check:
  *
- *   hi     "high" when the latest bar's high is above the prior 52-week high
- *   lo     "low"  when the latest bar's low is below the prior 52-week low
+ *   hi     "high" when the latest bar's high is above the prior ${range} high
+ *   lo     "low"  when the latest bar's low is below the prior ${range} low
  *   stoch  "over" (%K > upper), "under" (%K < lower) or "mid"
  *   ma     "above" when the fast average is over the slow one, else "below"
  *
  * `prev` is the state from the previous check. A signal with no previous state
  * (first time the symbol is seen) records its state without firing.
  *
+ * Signals switched off in `cfg.enabled` still have their state tracked, so
+ * switching one back on never replays a change that happened while it was off.
+ *
  * @param {{bars: Array<{t:number,o:number,h:number,l:number,c:number}>, lastBarComplete: boolean}} data
  * @param {object} prev  previous state, {} for a new symbol
  * @param {object} cfg   config from loadConfig()
  */
 export function evaluate(data, prev, cfg) {
-  prev = prev ?? {};
+  const rules = rulesUsed(cfg);
+  prev = { ...prev };
+  if (prev.rules) {
+    if (prev.rules.range !== rules.range) prev.hi = prev.lo = null;
+    if (prev.rules.stoch !== rules.stoch) prev.stoch = null;
+    if (prev.rules.ma !== rules.ma) prev.ma = null;
+  }
+  const range = rangeName(cfg.highLowDays);
   const { bars, lastBarComplete } = data;
   const need = minBarsNeeded(cfg);
   if (!Array.isArray(bars) || bars.length < need) {
@@ -71,6 +94,7 @@ export function evaluate(data, prev, cfg) {
     lo: last.l < prevLow ? "low" : "none",
     stoch: k == null ? null : k > cfg.stoch.upper ? "over" : k < cfg.stoch.lower ? "under" : "mid",
     ma: fast == null || slow == null ? null : fast > slow ? "above" : fast < slow ? "below" : (prev.ma ?? null),
+    rules,
   };
 
   const events = [];
@@ -80,15 +104,15 @@ export function evaluate(data, prev, cfg) {
   if (changed("hi") && state.hi === "high") {
     events.push({
       id: "HIGH_52W",
-      label: "New 52-week high",
-      detail: `High of ${fmtNum(last.h)} is above the prior 52-week high of ${fmtNum(prevHigh)}`,
+      label: `New ${range} high`,
+      detail: `High of ${fmtNum(last.h)} is above the prior ${range} high of ${fmtNum(prevHigh)}`,
     });
   }
   if (changed("lo") && state.lo === "low") {
     events.push({
       id: "LOW_52W",
-      label: "New 52-week low",
-      detail: `Low of ${fmtNum(last.l)} is below the prior 52-week low of ${fmtNum(prevLow)}`,
+      label: `New ${range} low`,
+      detail: `Low of ${fmtNum(last.l)} is below the prior ${range} low of ${fmtNum(prevLow)}`,
     });
   }
   if (changed("stoch") && state.stoch === "over") {

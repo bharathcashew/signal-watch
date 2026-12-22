@@ -42,13 +42,26 @@ npm start         # then open http://localhost:3000
 - Moving-average and stochastic signals use **completed daily bars** by default, so they cannot flip back and forth during the day. 52-week highs and lows use the live bar, because breaking a high intraday is the point. Set `SIGNAL_BARS=live` to include today's bar for everything.
 - The server checks every 15 minutes. Because the indicators are daily, checking faster does not change them.
 
-Every number above is configurable. See `.env.example`.
+## Changing the signals
+
+Use **Signal settings** in the dashboard to switch each signal on or off and to change its levels, periods, average type and repeat cooldown. Changes are saved in the database and used from the next check. A changed signal records its current state first, so editing a setting never sets off an alert by itself. The values in `.env.example` are the starting defaults, and **Restore defaults** goes back to them.
 
 ## Phone alerts
 
 Browser push works on desktop and Android. On iPhone it needs iOS 16.4 or later and the dashboard added to the Home Screen. The easier route on a phone is **ntfy**: install the free ntfy app, subscribe to a long random topic name, and put the same name in `NTFY_TOPIC`. Anyone who knows the topic name can read your alerts, so make it hard to guess.
 
-## Hosting it
+## Hosting on Vercel
+
+`vercel.json` is set up for this and the free Hobby plan is enough. The dashboard runs as a function, and a private function checks the watchlist on a 15-minute [schedule](https://vercel.com/docs/schedules) (on Hobby a run can start up to 15 minutes late).
+
+1. Import the repository in Vercel.
+2. In the project's **Storage** tab, connect a Neon Postgres database. That adds `DATABASE_URL`.
+3. Under **Settings, Environment Variables**, add `ADMIN_TOKEN`: your dashboard password, 16 characters or more.
+4. Redeploy, open the site and sign in. Push keys are created on first use and kept in the database.
+
+`NTFY_TOPIC` and `ANTHROPIC_API_KEY` are optional. `POLL_INTERVAL_MIN` only applies to the long-running server: on Vercel, change the schedule in `vercel.json`.
+
+## Hosting it elsewhere
 
 The app is one Node process plus a Postgres database. Your watchlist, subscribers, alert history and signal state live in Postgres, so redeploys and restarts lose nothing and you do not need a persistent disk.
 
@@ -103,7 +116,8 @@ src/data.js         price feed and parser
 src/notify.js       web push, ntfy, AI note
 src/app.js          HTTP API, polling loop
 src/storage/        Postgres and file storage behind one interface
-src/server.js       entry point
+src/server.js       entry point for a long-running server
+src/vercel.js       set-up for Vercel, used by api/index.js and api/poll.js
 public/             dashboard and service worker
 test/               unit and end-to-end tests
 Dockerfile          container image for hosts that use one

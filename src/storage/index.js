@@ -15,6 +15,8 @@ export const LOCK_BUSY = Symbol("lock-busy");
  *   loadState()                        { symbols: {SYM: state}, cooldowns: {key: ms} }
  *   saveSymbolState(sym, data) / deleteSymbolState(sym)
  *   setCooldown(key, ms) / pruneCooldowns(cutoffMs)
+ *   loadValue(key) / saveValue(key, value)         small JSON values (rules, last check, push keys), null when unset
+ *   saveValueOnce(key, value)          same, but keeps an existing value
  *   addAlert(alert) / loadAlerts(limit)            newest first
  */
 

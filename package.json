@@ -12,10 +12,14 @@
     "keys": "node scripts/setup.js --print",
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\""
   },
   "dependencies": {
+    "@vercel/schedules": "^0.1.0",
     "pg": "^8.23.1",
     "web-push": "^3.6.7"
+  },
+  "overrides": {
+    "zod": "^4.6.6"
   }
 }

@@ -6,6 +6,7 @@ let swReg = null;
 let pushSub = null;
 let message = { text: "", error: false };
 let timer = null;
+let draft = null; // unsaved edits in the signal settings
 
 function safeGet(key) {
   try { return localStorage.getItem(key) || ""; } catch { return ""; }
@@ -157,9 +158,10 @@ async function removeSymbol(symbol) {
 
 async function checkNow() {
   try {
-    await api("/api/check-now", { method: "POST" });
-    say("Checking the watchlist now.");
-    setTimeout(refresh, 4000);
+    say("Checking the watchlist...");
+    const r = await api("/api/check-now", { method: "POST" });
+    say(r.skipped ? "A check is already running." : `Checked ${r.checked} symbols, ${r.alerts} new alerts${r.errors ? `, ${r.errors} errors` : ""}.`);
+    await refresh();
   } catch (err) {
     say(err.message, true);
   }
@@ -182,7 +184,7 @@ function renderLogin(problem) {
       },
     },
     h("h1", {}, "Signal Watch"),
-    h("p", { class: "muted" }, "Enter the ADMIN_TOKEN from your .env file."),
+    h("p", { class: "muted" }, "Enter your dashboard password (the ADMIN_TOKEN setting)."),
     input,
     h("button", { class: "primary", type: "submit" }, "Open dashboard"),
     problem && h("p", { class: "note err" }, problem),
@@ -190,6 +192,8 @@ function renderLogin(problem) {
   app.replaceChildren(form);
   input.focus();
 }
+
+const rangeName = () => (config.rules.highLowDays === 252 ? "52-week" : `${config.rules.highLowDays}-day`);
 
 function rangeCell(s) {
   if (!s || s.hi52 == null) return h("span", { class: "muted" }, "n/a");
@@ -202,7 +206,7 @@ function rangeCell(s) {
   return h(
     "div",
     {},
-    h("div", { class: "range", title: `52-week range ${fmt(s.lo52)} to ${fmt(s.hi52)}` }, marker),
+    h("div", { class: "range", title: `${rangeName()} range ${fmt(s.lo52)} to ${fmt(s.hi52)}` }, marker),
     h("span", { class: "range-label" }, `${fromHigh.toFixed(1)}% from high, +${fromLow.toFixed(1)}% from low`),
   );
 }
@@ -255,7 +259,7 @@ function watchlistCard() {
         h(
           "table",
           {},
-          h("thead", {}, h("tr", {}, ["Symbol", "Price", "52-week range", "Stochastic %K", "Moving averages", ""].map((t) => h("th", {}, t)))),
+          h("thead", {}, h("tr", {}, ["Symbol", "Price", `${rangeName()} range`, "Stochastic %K", "Moving averages", ""].map((t) => h("th", {}, t)))),
           h("tbody", {}, rows),
         ),
       )
@@ -301,7 +305,7 @@ function notificationsCard() {
     { class: "card" },
     h("h2", {}, "Notifications"),
     parts,
-    buttons.length && h("div", { class: "row", style: "margin-top:12px" }, buttons),
+    buttons.length > 0 && h("div", { class: "row", style: "margin-top:12px" }, buttons),
     h("p", { id: "msg", class: "note" + (message.error ? " err" : "") }, message.text),
   );
 }
@@ -320,21 +324,140 @@ function alertsCard() {
   return h("section", { class: "card" }, h("h2", {}, "Recent alerts"), items.length ? items : h("p", { class: "empty" }, "No alerts yet. They show up here when a signal changes."));
 }
 
-function rulesCard() {
-  const r = config.rules;
-  const ma = r.maType.toUpperCase();
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function edit(change) {
+  draft ??= structuredClone(config.rules);
+  change(draft);
+  updateSaveBar();
+}
+
+function updateSaveBar() {
+  const dirty = draft !== null && !same(draft, config.rules);
+  document.getElementById("save-rules").disabled = !dirty;
+  document.getElementById("discard-rules").hidden = !dirty;
+}
+
+function ruleNote(text, error = false) {
+  const el = document.getElementById("rules-msg");
+  el.textContent = text;
+  el.className = "note" + (error ? " err" : "");
+}
+
+async function sendRules(method, body) {
+  const save = document.getElementById("save-rules");
+  save.disabled = true;
+  try {
+    config = await api("/api/rules", { method, body });
+    draft = null;
+    render();
+    ruleNote("Saved. Checking the watchlist with the new settings...");
+  } catch (err) {
+    if (err.message === "unauthorized") return;
+    ruleNote(err.message, true);
+    updateSaveBar();
+    return;
+  }
+  try {
+    await api("/api/check-now", { method: "POST" });
+    await refresh();
+    ruleNote("Saved and in use.");
+  } catch (err) {
+    if (err.message !== "unauthorized") ruleNote(`Saved, but the check failed: ${err.message}`, true);
+  }
+}
+
+function saveRules(ev) {
+  ev.preventDefault();
+  if (draft) sendRules("PUT", draft);
+}
+
+function settingsCard() {
+  const r = draft ?? config.rules;
+
+  const toggle = (id, label) =>
+    h(
+      "label",
+      { class: "switch" },
+      h("input", { type: "checkbox", checked: r.enabled[id], onchange: (ev) => edit((d) => (d.enabled[id] = ev.target.checked)) }),
+      label,
+    );
+  const number = (key, label) => {
+    const { min, max, int } = config.limits[key];
+    return h(
+      "label",
+      { class: "field" },
+      label,
+      h("input", {
+        type: "number", min, max, step: int ? 1 : "any", required: true, value: r[key] ?? "",
+        oninput: (ev) => edit((d) => (d[key] = ev.target.value === "" ? null : Number(ev.target.value))),
+      }),
+    );
+  };
+  const choice = (key, label, options) =>
+    h(
+      "label",
+      { class: "field" },
+      label,
+      h(
+        "select",
+        { onchange: (ev) => edit((d) => (d[key] = ev.target.value)) },
+        options.map(([value, text]) => h("option", { value, selected: r[key] === value }, text)),
+      ),
+    );
+  const group = (title, ...body) => h("fieldset", { class: "rule" }, h("legend", {}, title), body);
+
+  const dirty = draft !== null && !same(draft, config.rules);
   return h(
     "section",
     { class: "card" },
-    h("h2", {}, "What triggers an alert"),
+    h("h2", {}, "Signal settings"),
     h(
-      "div",
-      { class: "rules" },
-      h("div", { class: "rule" }, h("b", {}, "52-week high or low"), `Price breaks the ${r.highLowDays}-trading-day high or low`),
-      h("div", { class: "rule" }, h("b", {}, "Stochastic"), `%K crosses above ${r.stochUpper} or below ${r.stochLower}`),
-      h("div", { class: "rule" }, h("b", {}, "Moving average cross"), `${r.maFast}-day ${ma} crosses the ${r.maSlow}-day ${ma}`),
+      "form",
+      { onsubmit: saveRules },
+      h(
+        "div",
+        { class: "rules" },
+        group(
+          "New high or low",
+          toggle("HIGH_52W", "Alert on a new high"),
+          toggle("LOW_52W", "Alert on a new low"),
+          number("highLowDays", "Trading days to look back"),
+          h("p", { class: "note" }, "252 is a 52-week high or low for stocks."),
+        ),
+        group(
+          "Stochastic %K",
+          toggle("STOCH_OVER", "Alert when it crosses above"),
+          number("stochUpper", "Upper level"),
+          toggle("STOCH_UNDER", "Alert when it crosses below"),
+          number("stochLower", "Lower level"),
+          number("stochPeriod", "Period (days)"),
+          number("stochSmooth", "Smoothing (days)"),
+        ),
+        group(
+          "Moving average cross",
+          toggle("MA_UP", "Alert on a cross up"),
+          toggle("MA_DOWN", "Alert on a cross down"),
+          number("maFast", "Fast average (days)"),
+          number("maSlow", "Slow average (days)"),
+          choice("maType", "Type", [["sma", "Simple (SMA)"], ["ema", "Exponential (EMA)"]]),
+        ),
+        group(
+          "Timing",
+          choice("signalBars", "Stochastic and averages use", [["closed", "Completed days only"], ["live", "Today's price too"]]),
+          number("cooldownHours", "Hours before repeating the same alert"),
+        ),
+      ),
+      h(
+        "div",
+        { class: "row", style: "margin-top:14px" },
+        h("button", { id: "save-rules", class: "primary", type: "submit", disabled: !dirty }, "Save settings"),
+        h("button", { id: "discard-rules", type: "button", hidden: !dirty, onclick: () => { draft = null; render(); } }, "Discard changes"),
+        !same(config.rules, config.defaults) && h("button", { type: "button", onclick: () => sendRules("DELETE") }, "Restore defaults"),
+      ),
+      h("p", { id: "rules-msg", class: "note", role: "status" }),
     ),
-    h("p", { class: "note" }, r.signalBars === "closed" ? "Stochastic and moving-average signals use completed daily bars." : "Stochastic and moving-average signals include today's in-progress bar."),
+    h("p", { class: "note" }, "Changing a setting never sets off an alert by itself. You hear about the next change after it."),
   );
 }
 
@@ -348,15 +471,15 @@ function render() {
     ),
     notificationsCard(),
     watchlistCard(),
+    settingsCard(),
     alertsCard(),
-    rulesCard(),
     h("footer", {}, "Signals are descriptive alerts, not trading advice."),
   );
 }
 
 async function refresh() {
   try {
-    [config, status] = await Promise.all([config ?? api("/api/config"), api("/api/status")]);
+    [config, status] = await Promise.all([api("/api/config"), api("/api/status")]);
     render();
   } catch (err) {
     if (err.message !== "unauthorized") {
@@ -372,7 +495,10 @@ async function start() {
   initPush().then(() => {
     if (status) render();
   });
-  timer = setInterval(refresh, 60000);
+  timer = setInterval(() => {
+    // Redrawing would interrupt typing, so wait for the next round.
+    if (!document.activeElement?.matches("input, select")) refresh();
+  }, 60000);
 }
 
 start();

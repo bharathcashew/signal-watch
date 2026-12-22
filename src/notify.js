@@ -48,7 +48,7 @@ export function createNotifier(config, log = console) {
         `Signals that just fired: ${alert.events.map((e) => e.detail).join("; ")}`,
         `Stochastic %K ${s.k?.toFixed(1)}, %D ${s.d?.toFixed(1)}`,
         `Moving averages: fast ${fmtNum(s.fast)}, slow ${fmtNum(s.slow)}`,
-        `52-week range: ${fmtNum(s.lo52)} to ${fmtNum(s.hi52)}`,
+        `High-low range: ${fmtNum(s.lo52)} to ${fmtNum(s.hi52)}`,
       ].join("\n");
       try {
         const res = await fetch("https://api.anthropic.com/v1/messages", {

@@ -1,0 +1,6 @@
+.env
+data
+test
+docs
+Dockerfile
+node_modules

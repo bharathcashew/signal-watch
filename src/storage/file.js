@@ -54,6 +54,7 @@ export class FileStorage {
       subs: new JsonFile(this.dir, "subscriptions.json", []),
       state: new JsonFile(this.dir, "state.json", { symbols: {}, cooldowns: {} }),
       alerts: new JsonFile(this.dir, "alerts.json", []),
+      values: new JsonFile(this.dir, "values.json", {}),
     };
     this.watchlist = this.files.watchlist.exists() ? this.files.watchlist.load() : null;
     this.subs = this.files.subs.load();
@@ -61,6 +62,7 @@ export class FileStorage {
     this.state.symbols ??= {};
     this.state.cooldowns ??= {};
     this.alerts = this.files.alerts.load();
+    this.values = this.files.values.load();
   }
 
   async close() {}
@@ -108,6 +110,17 @@ export class FileStorage {
   async pruneCooldowns(cutoffMs) {
     for (const [k, t] of Object.entries(this.state.cooldowns)) if (t < cutoffMs) delete this.state.cooldowns[k];
     this.files.state.save(this.state);
+  }
+
+  async loadValue(key) {
+    return structuredClone(this.values[key] ?? null);
+  }
+  async saveValue(key, value) {
+    this.values[key] = structuredClone(value);
+    this.files.values.save(this.values);
+  }
+  async saveValueOnce(key, value) {
+    if (this.values[key] === undefined) await this.saveValue(key, value);
   }
 
   async addAlert(alert) {

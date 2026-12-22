@@ -14,6 +14,7 @@
     "poll": { "schedule": "*/15 * * * *", "function": "api/poll" }
   },
   "rewrites": [
+    { "source": "/probe/(.*)", "destination": "/api/probe" },
     { "source": "/api/(.*)", "destination": "/api/index" },
     { "source": "/healthz", "destination": "/api/index" }
   ],

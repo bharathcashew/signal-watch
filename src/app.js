@@ -230,6 +230,14 @@ export function createApp({
     if (!type.toLowerCase().startsWith("application/json")) {
       return Promise.reject(new HttpError(415, "Content-Type must be application/json"));
     }
+    if ("body" in req) {
+      // Vercel has already read the request and offers the parsed JSON here.
+      try {
+        return Promise.resolve(req.body || {});
+      } catch {
+        return Promise.reject(new HttpError(400, "Invalid JSON"));
+      }
+    }
     return new Promise((resolve, reject) => {
       let size = 0;
       const chunks = [];

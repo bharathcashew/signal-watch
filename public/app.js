@@ -95,6 +95,13 @@ async function subscribe() {
     pushSub = await swReg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: keyToBytes(config.vapidPublicKey),
+    }).catch((err) => {
+      if (!/push service/i.test(err.message)) throw err;
+      // The browser could not register with its own push service, so nothing reached our server.
+      throw new Error(
+        "Your browser couldn't reach its push service. In Brave, open brave://settings/privacy, turn on " +
+          "\"Use Google services for push messaging\" and restart. In other browsers, pause any VPN or ad blocker, or try Chrome or Safari.",
+      );
     });
     await api("/api/subscribe", { method: "POST", body: { subscription: pushSub.toJSON() } });
     say("This browser will now get alerts.");

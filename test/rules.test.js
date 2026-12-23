@@ -7,7 +7,7 @@ import { openApp, pushKeys, SetupError } from "../src/vercel.js";
 import { backends, quiet } from "./helpers.js";
 
 const TOKEN = "t".repeat(24);
-const config = loadConfig({ ADMIN_TOKEN: TOKEN, PORT: "0", HOST: "127.0.0.1", WATCHLIST: "TEST" });
+const config = loadConfig({ ADMIN_TOKEN: TOKEN, PORT: "0", HOST: "127.0.0.1", WATCHLIST: "TEST", NTFY_TOPIC: "" });
 const base = defaultRules(config);
 const mkBars = (closes) => closes.map((c, i) => ({ t: Date.UTC(2025, 0, 1) + i * 86400000, o: c, h: c * 1.01, l: c * 0.99, c, v: 1 }));
 const down = Array.from({ length: 70 }, (_, i) => 150 - i);
@@ -47,8 +47,8 @@ for (const backend of backends()) {
   async function boot(storage, prices) {
     const sent = [];
     const notifier = {
-      webPushEnabled: false, ntfyEnabled: true, aiEnabled: false,
-      aiNote: async () => null, sendWebPush: async () => [], sendNtfy: async (p) => sent.push(p),
+      webPushEnabled: false, aiEnabled: false,
+      aiNote: async () => null, sendWebPush: async () => [], sendNtfy: async (p, topic) => { sent.push({ ...p, topic }); return sent.fail ?? null; },
     };
     const fetchDaily = async (symbol) => ({ name: symbol, bars: mkBars(prices.TEST), lastBarComplete: true, price: 1 });
     const app = createApp({ config, fetchDaily, notifier, storage, log: quiet });
@@ -86,6 +86,7 @@ for (const backend of backends()) {
     const prices = { TEST: down };
     const env = await boot(await backend.fresh(), prices);
     t.after(() => env.app.stop());
+    await env.call("POST", "/api/ntfy");
     await env.app.pollOnce();
     await env.call("PUT", "/api/rules", { enabled: { MA_UP: false, STOCH_OVER: false, HIGH_52W: false } });
     prices.TEST = reversal;
@@ -95,6 +96,24 @@ for (const backend of backends()) {
     prices.TEST = [...reversal, ...Array.from({ length: 30 }, (_, i) => 160 - i * 5)];
     assert.equal((await env.app.pollOnce()).alerts, 1, "the next real change is still caught");
     assert.equal(env.sent.length, 1);
+  });
+
+  test(name("phone alerts can be turned on, tested and turned off in the dashboard"), async (t) => {
+    const env = await boot(await backend.fresh(), { TEST: down });
+    t.after(() => env.app.stop());
+    assert.equal((await env.call("POST", "/api/test-push")).status, 400, "nothing is set up yet");
+    assert.equal((await env.call("POST", "/api/ntfy", undefined, "x".repeat(24))).status, 401);
+    const { ntfy } = await (await env.call("POST", "/api/ntfy")).json();
+    assert.match(ntfy.topic, /^signals-[a-z2-9]{12}$/);
+    await env.app.reload();
+    assert.equal((await (await env.call("POST", "/api/ntfy")).json()).ntfy.topic, ntfy.topic, "turning it on twice keeps the topic");
+    assert.equal((await env.call("POST", "/api/test-push")).status, 200);
+    assert.equal(env.sent.at(-1).topic, ntfy.topic);
+    env.sent.fail = "ntfy returned HTTP 500";
+    const failed = await env.call("POST", "/api/test-push");
+    assert.equal(failed.status, 502);
+    assert.match((await failed.json()).error, /not sent: ntfy returned HTTP 500/);
+    assert.equal((await (await env.call("DELETE", "/api/ntfy")).json()).ntfy.topic, "");
   });
 
   test(name("generated push keys are created once"), async () => {

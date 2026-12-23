@@ -34,7 +34,7 @@ try {
 
 const channels = [
   notifier.webPushEnabled && "web push",
-  notifier.ntfyEnabled && `ntfy (${config.ntfy.topic})`,
+  config.ntfy.topic && `ntfy (${config.ntfy.topic})`,
   notifier.aiEnabled && "AI notes",
 ].filter(Boolean);
 
@@ -44,8 +44,8 @@ console.log(`Checking every ${config.pollMinutes} min. Active: ${channels.join("
 if (!config.adminToken) {
   console.warn("ADMIN_TOKEN is not set, so the dashboard is only reachable from this machine. Run `npm run setup`.");
 }
-if (!notifier.webPushEnabled && !notifier.ntfyEnabled) {
-  console.warn("No notification channel is configured. Set VAPID keys (npm run setup) and/or NTFY_TOPIC.");
+if (!notifier.webPushEnabled && !config.ntfy.topic) {
+  console.warn("No notification channel is configured. Run `npm run setup`, or turn on phone alerts in the dashboard.");
 }
 if (config.vapid.email.endsWith("@example.com")) {
   console.warn("VAPID_EMAIL is still a placeholder. Some push services reject that, so set your real email.");

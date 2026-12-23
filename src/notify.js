@@ -30,12 +30,10 @@ export function createNotifier(config, log = console) {
       webPushEnabled = false;
     }
   }
-  const ntfyEnabled = Boolean(config.ntfy.topic);
   const aiEnabled = Boolean(config.anthropic.apiKey);
 
   return {
     webPushEnabled,
-    ntfyEnabled,
     aiEnabled,
 
     /** One or two plain sentences describing the alert. Returns null on any failure. */
@@ -99,13 +97,14 @@ export function createNotifier(config, log = console) {
       return dead;
     },
 
-    async sendNtfy(payload) {
+    /** Sends to the ntfy topic. Returns null when it worked, otherwise the reason it did not. */
+    async sendNtfy(payload, topic) {
       try {
         const res = await fetch(`${config.ntfy.server}/`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            topic: config.ntfy.topic,
+            topic,
             title: payload.title,
             message: payload.body,
             priority: 4,
@@ -113,11 +112,12 @@ export function createNotifier(config, log = console) {
           }),
           signal: AbortSignal.timeout(10000),
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return true;
+        if (res.status === 429) throw new Error("ntfy is limiting how many messages it accepts right now (HTTP 429)");
+        if (!res.ok) throw new Error(`ntfy returned HTTP ${res.status}`);
+        return null;
       } catch (err) {
         log.warn(`[notify] ntfy failed: ${err.message}`);
-        return false;
+        return err.message;
       }
     },
   };

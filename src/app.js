@@ -33,6 +33,13 @@ class HttpError extends Error {
   }
 }
 
+// Knowing the topic name is all it takes to read the alerts, so it must be unguessable,
+// but it is also typed into a phone: 12 characters with no look-alikes, about 59 bits.
+function newTopic() {
+  const letters = "abcdefghjkmnpqrstuvwxyz23456789";
+  return "signals-" + Array.from({ length: 12 }, () => letters[crypto.randomInt(letters.length)]).join("");
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createApp({
@@ -51,6 +58,7 @@ export function createApp({
   let state = { symbols: {}, cooldowns: {} };
   let alerts = [];
   const defaults = defaultRules(config);
+  let ntfyTopic = config.ntfy.topic; // the NTFY_TOPIC setting wins, otherwise it is created in the dashboard
   let rules = defaults; // edited in the dashboard, saved in storage
 
   let polling = false;
@@ -66,6 +74,7 @@ export function createApp({
       rules = defaults;
     }
     lastPollAt = await storage.loadValue("lastPollAt");
+    ntfyTopic = config.ntfy.topic || (await storage.loadValue("ntfyTopic")) || "";
     const stored = await storage.loadWatchlist();
     if (stored === null) {
       // First run: the WATCHLIST setting only seeds the list. After that the saved list wins.
@@ -101,6 +110,7 @@ export function createApp({
     return { ...result, name: data.name };
   }
 
+  /** Sends to every channel. Returns the reason if the phone alert failed. */
   async function deliver(alert) {
     const payload = buildPayload(alert);
     if (notifier.webPushEnabled && subscriptions.length) {
@@ -111,7 +121,7 @@ export function createApp({
         log.info(`[push] removed ${dead.length} expired subscription(s)`);
       }
     }
-    if (notifier.ntfyEnabled) await notifier.sendNtfy(payload);
+    return ntfyTopic ? notifier.sendNtfy(payload, ntfyTopic) : null;
   }
 
   async function dispatch(symbol, result) {
@@ -270,7 +280,7 @@ export function createApp({
       subscribers: subscriptions.length,
       channels: {
         webPush: notifier.webPushEnabled,
-        ntfy: notifier.ntfyEnabled,
+        ntfy: Boolean(ntfyTopic),
         ai: notifier.aiEnabled,
       },
       watchlist: watchlist.map((symbol) => ({ symbol, ...state.symbols[symbol] })),
@@ -281,6 +291,7 @@ export function createApp({
   function configPayload() {
     return {
       vapidPublicKey: notifier.webPushEnabled ? config.vapid.publicKey : null,
+      ntfy: { topic: ntfyTopic, url: ntfyTopic ? `${config.ntfy.server}/${ntfyTopic}` : null, fixed: Boolean(config.ntfy.topic) },
       rules,
       defaults,
       limits: RULE_LIMITS,
@@ -294,6 +305,14 @@ export function createApp({
 
     if (method === "GET" && pathname === "/api/config") return send(res, 200, configPayload());
     if (method === "GET" && pathname === "/api/status") return send(res, 200, statusPayload());
+
+    if (pathname === "/api/ntfy" && (method === "POST" || method === "DELETE")) {
+      if (config.ntfy.topic) throw new HttpError(409, "The phone topic is set by NTFY_TOPIC on the server");
+      if (method === "DELETE") ntfyTopic = "";
+      else if (!ntfyTopic) ntfyTopic = newTopic();
+      await storage.saveValue("ntfyTopic", ntfyTopic);
+      return send(res, 200, configPayload());
+    }
 
     if (method === "PUT" && pathname === "/api/rules") {
       const body = await readJson(req);
@@ -368,10 +387,10 @@ export function createApp({
     if (method === "POST" && pathname === "/api/test-push") {
       await readJson(req);
       const canWeb = notifier.webPushEnabled && subscriptions.length > 0;
-      if (!canWeb && !notifier.ntfyEnabled) {
-        throw new HttpError(400, "No notification channel is ready. Subscribe this browser or set NTFY_TOPIC.");
+      if (!canWeb && !ntfyTopic) {
+        throw new HttpError(400, "No notification channel is ready. Turn on browser or phone alerts first.");
       }
-      await deliver({
+      const problem = await deliver({
         id: String(now()),
         time: new Date(now()).toISOString(),
         symbol: "TEST",
@@ -379,6 +398,7 @@ export function createApp({
         events: [{ id: "TEST", label: "Test notification", detail: "Alerts are working.", dir: "up" }],
         ai: null,
       });
+      if (problem) throw new HttpError(502, `The phone alert was not sent: ${problem}`);
       return send(res, 200, { ok: true });
     }
 

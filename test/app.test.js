@@ -19,14 +19,13 @@ function fakeNotifier() {
   return {
     sent,
     webPushEnabled: true,
-    ntfyEnabled: false,
     aiEnabled: false,
     aiNote: async () => null,
     sendWebPush: async (subs, payload) => {
       sent.push({ subs, payload });
       return [];
     },
-    sendNtfy: async () => true,
+    sendNtfy: async () => null,
   };
 }
 

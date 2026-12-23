@@ -48,7 +48,7 @@ Use **Signal settings** in the dashboard to switch each signal on or off and to 
 
 ## Phone alerts
 
-Browser push works on desktop and Android. On iPhone it needs iOS 16.4 or later and the dashboard added to the Home Screen. The easier route on a phone is **ntfy**: install the free ntfy app, subscribe to a long random topic name, and put the same name in `NTFY_TOPIC`. Anyone who knows the topic name can read your alerts, so make it hard to guess.
+Browser push works on desktop and Android. On iPhone it needs iOS 16.4 or later and the dashboard added to the Home Screen. The easier route on a phone is **ntfy**: click **Turn on phone alerts** in the dashboard, install the free ntfy app, and subscribe to the topic it shows. (You can fix the topic yourself with `NTFY_TOPIC` instead.) Anyone who knows the topic name can read your alerts, so make it hard to guess.
 
 ## Hosting on Vercel
 

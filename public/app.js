@@ -133,6 +133,16 @@ async function testPush() {
   }
 }
 
+async function phoneAlerts(on) {
+  try {
+    config = await api("/api/ntfy", { method: on ? "POST" : "DELETE" });
+    say(on ? "Phone alerts are on. Follow the steps to add this topic to your phone." : "Phone alerts turned off.");
+    await refresh();
+  } catch (err) {
+    say(err.message, true);
+  }
+}
+
 // ---- actions -----------------------------------------------------------------
 
 async function addSymbol(ev) {
@@ -306,12 +316,23 @@ function notificationsCard() {
   const buttons = [];
   if (ch.webPush && !pushSub) buttons.push(h("button", { class: "primary", onclick: subscribe }, "Turn on alerts in this browser"));
   if (ch.webPush && pushSub) buttons.push(h("button", { onclick: unsubscribe }, "Turn off for this browser"));
+  if (!ch.ntfy) buttons.push(h("button", { onclick: () => phoneAlerts(true) }, "Turn on phone alerts"));
+  if (ch.ntfy && !config.ntfy.fixed) buttons.push(h("button", { onclick: () => phoneAlerts(false) }, "Turn off phone alerts"));
   if ((ch.webPush && pushSub) || ch.ntfy) buttons.push(h("button", { onclick: testPush }, "Send a test"));
   return h(
     "section",
     { class: "card" },
     h("h2", {}, "Notifications"),
     parts,
+    ch.ntfy &&
+      h(
+        "div",
+        { class: "rule phone" },
+        h("div", {}, "Phone alerts: install the free ntfy app, tap +, and subscribe to this topic:"),
+        h("div", { class: "topic mono" }, config.ntfy.topic),
+        h("div", {}, "On a computer, you can also ", h("a", { href: config.ntfy.url, target: "_blank", rel: "noreferrer" }, "open the topic in a browser tab"), "."),
+        h("div", {}, "Anyone who knows the topic name can read your alerts, so keep it private."),
+      ),
     buttons.length > 0 && h("div", { class: "row", style: "margin-top:12px" }, buttons),
     h("p", { id: "msg", class: "note" + (message.error ? " err" : "") }, message.text),
   );
